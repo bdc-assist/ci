@@ -1,0 +1,34 @@
+# Copy to .github/workflows/ci.yml. Node repos: use test-node.yml for the test job.
+# The release job needs release-please-config.json + .release-please-manifest.json;
+# leave it out until the repo has them.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.0.0
+  image:
+    needs: test
+    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.0.0
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    with:
+      image: ${{ github.event.repository.name }}
+      push: ${{ github.event_name == 'push' }}
+  release:
+    if: github.event_name == 'push'
+    needs: image
+    uses: bdc-assist/ci/.github/workflows/release.yml@v1.0.0
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: write
+    with:
+      image: ${{ github.event.repository.name }}
+      digest: ${{ needs.image.outputs.digest }}

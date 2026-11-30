@@ -1,0 +1,74 @@
+name: release
+
+# release-please keeps one release PR open. When that PR merges, it tags vX.Y.Z and this
+# workflow promotes the image main already built for that commit. It never builds.
+# Needs release-please-config.json + .release-please-manifest.json in the caller repo.
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image name under ghcr.io/<owner>/
+        type: string
+        required: true
+      digest:
+        description: Digest the image job pushed in this run
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: write
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+
+      - if: steps.rp.outputs.release_created == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - if: steps.rp.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}
+          WANT: ${{ inputs.digest }}
+          SHA: ${{ steps.rp.outputs.sha }}
+          TAG: ${{ steps.rp.outputs.tag_name }}
+          SIGNER: ^https://github.com/bdc-assist/ci/\.github/workflows/build-image\.yml@refs/tags/v
+          ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          digest_of() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
+          version=${TAG#v}
+          minor=${version%.*}
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+          digest=$(digest_of "$IMAGE:sha-${SHA::12}") \
+            || { echo "::error::$IMAGE:sha-${SHA::12} not found. A release never builds."; exit 1; }
+          [ "$digest" = "$WANT" ] \
+            || { echo "::error::sha-${SHA::12} is $digest but this run pushed $WANT"; exit 1; }
+
+          cosign verify "$IMAGE@$digest" --certificate-oidc-issuer "$ISSUER" \
+            --certificate-identity-regexp "$SIGNER" > /dev/null
+
+          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:$minor" "$IMAGE@$digest"
+          for t in "$version" "$minor"; do
+            [ "$(digest_of "$IMAGE:$t")" = "$digest" ] \
+              || { echo "::error::$IMAGE:$t does not point at $digest"; exit 1; }
+          done
+
+          cosign verify-attestation "$IMAGE@$digest" --type spdxjson --certificate-oidc-issuer "$ISSUER" \
+            --certificate-identity-regexp "$SIGNER" | jq -r .payload | base64 -d | jq .predicate > sbom.spdx.json
+          gh release upload "$TAG" sbom.spdx.json --clobber
+          gh release edit "$TAG" --notes "$(gh release view "$TAG" --json body -q .body)
+
+          **Image:** \`$IMAGE@$digest\`
+          Tags: \`$version\`, \`$minor\`, \`sha-${SHA::12}\`. SBOM: \`sbom.spdx.json\` (also attested on the image)."

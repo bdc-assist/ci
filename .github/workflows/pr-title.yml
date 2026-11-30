@@ -1,0 +1,23 @@
+name: pr-title
+
+# PRs are squash-merged, so the title becomes the Conventional Commit release-please reads.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          re='^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9._/-]+\))?!?: .+'
+          [[ "$TITLE" =~ $re ]] && exit 0
+          echo "::error::PR title must be a Conventional Commit, e.g. 'feat(api): add /healthz' or 'fix!: drop v1 route'"
+          exit 1
