@@ -11,6 +11,11 @@ updates:
         patterns: ["*"]
   - package-ecosystem: docker
     directory: /templates
+    ignore:                             # runtime upgrades are deliberate PRs; digest updates still come
+      - dependency-name: node           # stay on the LTS line (odd majors never become LTS)
+        update-types: ["version-update:semver-major"]
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     schedule:
       interval: weekly
     cooldown:
