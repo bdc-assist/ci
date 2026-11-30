@@ -345,16 +345,17 @@ All configuration reaches a container at runtime, from the deploy repo or Secret
 | --- | --- | --- |
 | Plain settings (URLs, model names, log level) | `env:` in the app's values file | Environment variables |
 | Secrets (API keys, ingest tokens) | AWS Secrets Manager, at `<env>/<app>/<name>` | External Secrets Operator syncs a Kubernetes Secret, exposed as environment variables |
-| Config folders the code depends on (`CONFIG_DIR` with code, prompts, predefined responses, MCP server lists) | The app repo, released with the image | Baked into the image; `CONFIG_DIR` picks one (for example `/app/examples/bdc`). Per-environment addresses override it through env vars such as `<SERVER>_URL` |
-| Data that changes per environment on its own schedule (for example a source list) | `envs/<env>/<namespace>/<app>-config/` in the deploy repo | A ConfigMap mounted read-only; `CONFIG_DIR` (or the app's own variable) points at it |
+| Code in a config folder (`nodes.py`, `interceptors.py`) | The app repo | Baked into the image; never mounted |
+| Config YAML (prompts, predefined responses, project settings, MCP server list, source lists) | Defaults in the app repo, so in the image; a deployment's own YAML in `envs/<env>/<namespace>/<app>-config/` in the deploy repo | `CONFIG_DIR` picks a folder in the image. A ConfigMap mounted read-only replaces single files (for example `mcp_servers.yaml`) or, for a YAML-only bot, the whole folder |
 | Web client settings | `config.json` in the client's values | A ConfigMap mounted at `/config.json` |
 
 **Rules**
 
 - Each repo keeps a `.env.example` that lists every variable the app reads, with a one-line comment. It is the reference for the values file.
 - Values files set every service URL explicitly. Defaults such as `http://127.0.0.1:8000` are for local runs only.
-- A config folder that holds code or prompts ships in the image and is picked with `CONFIG_DIR`. Deployments never mount over it, so code and config are released, scanned and signed together; only addresses and secrets differ per environment.
-- Mount a ConfigMap only for data that changes per environment independently of releases, or for an environment that needs a different set of MCP servers than `<SERVER>_URL` overrides allow.
+- Code reaches a container only through its image, so it is always scanned and signed. The `common` chart refuses a config ConfigMap that contains `.py` files. A bot that needs its own code is its own repo made from the template, with its own image.
+- Prefer env vars for what differs per environment: `<SERVER>_URL` overrides a server's address, `secretEnv` its credentials. Mount YAML when the content differs: another server list, other prompts, or a different YAML-only bot on the same engine image.
+- A deploy PR pins the image digest and the mounted YAML together. The app validates its config at startup, and `chart-check.yml` loads each mounted config with its pinned image, so a mismatch fails CI instead of a rollout.
 
 ## Work order
 
