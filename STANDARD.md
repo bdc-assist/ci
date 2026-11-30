@@ -345,14 +345,16 @@ All configuration reaches a container at runtime, from the deploy repo or Secret
 | --- | --- | --- |
 | Plain settings (URLs, model names, log level) | `env:` in the app's values file | Environment variables |
 | Secrets (API keys, ingest tokens) | AWS Secrets Manager, at `<env>/<app>/<name>` | External Secrets Operator syncs a Kubernetes Secret, exposed as environment variables |
-| Config folders (`CONFIG_DIR` with YAML such as source lists and MCP server lists) | `envs/<env>/<namespace>/<app>-config/` in the deploy repo | A ConfigMap mounted read-only; `CONFIG_DIR` points at it |
+| Config folders the code depends on (`CONFIG_DIR` with code, prompts, predefined responses, MCP server lists) | The app repo, released with the image | Baked into the image; `CONFIG_DIR` picks one (for example `/app/examples/bdc`). Per-environment addresses override it through env vars such as `<SERVER>_URL` |
+| Data that changes per environment on its own schedule (for example a source list) | `envs/<env>/<namespace>/<app>-config/` in the deploy repo | A ConfigMap mounted read-only; `CONFIG_DIR` (or the app's own variable) points at it |
 | Web client settings | `config.json` in the client's values | A ConfigMap mounted at `/config.json` |
 
 **Rules**
 
 - Each repo keeps a `.env.example` that lists every variable the app reads, with a one-line comment. It is the reference for the values file.
 - Values files set every service URL explicitly. Defaults such as `http://127.0.0.1:8000` are for local runs only.
-- The examples folders in the repos stay as they are, but deployments always use the mounted config, never the copy inside the image.
+- A config folder that holds code or prompts ships in the image and is picked with `CONFIG_DIR`. Deployments never mount over it, so code and config are released, scanned and signed together; only addresses and secrets differ per environment.
+- Mount a ConfigMap only for data that changes per environment independently of releases, or for an environment that needs a different set of MCP servers than `<SERVER>_URL` overrides allow.
 
 ## Work order
 
