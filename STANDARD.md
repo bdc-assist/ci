@@ -125,7 +125,7 @@ No workflow produces `latest`. The existing `dug-mcp:latest` stays untouched unt
 
 **Scan, SBOM and signature**
 
-- Trivy scans the built image. The build fails on a critical vulnerability with a fix available; high findings go in the job summary. Exceptions live in `.trivyignore`, each with a reason and an expiry date.
+- Trivy scans the built image. The build fails on a critical vulnerability with a fix available; high findings go in the job summary. Exceptions live in `.trivyignore`, each with a reason and an expiry date. An exception that must be limited to a path, such as public keys embedded in a dependency, goes in `.trivyignore.yaml` (`paths`, `statement`, `expired_at`); `build-image.yml` uses that file when it exists.
 - Syft generates an SPDX JSON SBOM, attached to the image as a signed attestation.
 - cosign signs the image keyless, with the workflow's GitHub OIDC identity. Because signing happens in the central reusable workflow, the signer identity is the same for every repo, so one verification rule covers them all:
 
