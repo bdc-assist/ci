@@ -55,7 +55,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Fails on a fixable CRITICAL. Exceptions: .trivyignore lines "CVE-ID exp:YYYY-MM-DD" under a "# reason" comment.
+      # Path-scoped exceptions (e.g. public keys embedded in a dependency) need Trivy's YAML ignore
+      # format, which Trivy reads only when named. A plain .trivyignore still applies by default.
+      - name: Use .trivyignore.yaml if present
+        run: if [ -f .trivyignore.yaml ]; then echo "TRIVY_IGNOREFILE=.trivyignore.yaml" >> "$GITHUB_ENV"; fi
+
+      # Fails on a fixable CRITICAL. Exceptions: .trivyignore lines "CVE-ID exp:YYYY-MM-DD" under a "# reason" comment,
+      # or .trivyignore.yaml entries with statement + expired_at (and paths, to scope one).
       - name: Scan (fail on fixable critical)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
