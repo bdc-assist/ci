@@ -137,27 +137,30 @@ cosign verify ghcr.io/bdc-assist/<repo>@<digest> \
 
 ## Versioning and releases
 
-A release is a semver git tag created by release-please from Conventional Commit messages. It never rebuilds: it adds version tags to the image that main already built for that commit.
+A release is a semver git tag cut automatically when a merge to main brings a `feat:`, a `fix:` or a breaking change. It never rebuilds: it adds version tags to the image that main already built for that commit.
 
 **Versioning rules**
 
-- Tags are `vX.Y.Z`. Each repo releases on its own schedule; the first release of every repo is `v0.1.0`.
-- Pull request titles follow Conventional Commits, and PRs are squash-merged, so the title becomes the commit message. A PR-title check enforces it.
-- `fix:` bumps the patch, `feat:` the minor, and a `!` or `BREAKING CHANGE` the major (the minor while the version is `0.x`).
-- The version lives in `pyproject.toml` or `package.json` and in `CHANGELOG.md`; release-please updates all of them. No one edits a version by hand.
+- Tags are `vX.Y.Z`. Each repo releases on its own; the first release of every repo is `v0.1.0`, cut on the first merge after its caller gains the release job.
+- Pull request titles follow Conventional Commits, and PRs are squash-merged with the PR title as the commit message. A PR-title check enforces it.
+- `fix:` bumps the patch, `feat:` the minor, and a `!` or `BREAKING CHANGE` the major (the minor while the version is `0.x`). Other types (`chore:`, `docs:`, `ci:`, `refactor:`, ...) don't release on their own; their changes ship with the next release.
+- The version lives in the git tag, the image tags and the GitHub Release, whose notes list the merged PRs. `pyproject.toml` and `package.json` versions are not maintained (CI would have to push to protected main), and there is no `CHANGELOG.md`.
 
 **Release flow**
 
-1. release-please keeps one release PR open per repo, listing the changes since the last tag.
-2. A maintainer merges it. release-please creates the `vX.Y.Z` tag and the GitHub Release.
-3. The release workflow looks up the digest of `sha-<commit>` for the tagged commit. If that image does not exist, the release fails; it does not build one.
-4. It verifies the image signature against the rule above.
-5. It adds the `X.Y.Z` and `X.Y` tags to that same digest.
-6. It appends the image reference with digest and the SBOM to the GitHub Release notes.
+Every push to main runs `release.yml` after the image job, in the same run:
+
+1. It computes the next version from the commit messages since the last `vX.Y.Z` tag. Nothing releasable: it stops.
+2. It looks up the digest of `sha-<commit>` for the pushed commit. If that image does not exist, the release fails; it does not build one.
+3. It verifies the image signature against the rule above.
+4. It adds the `X.Y.Z` and `X.Y` tags to that same digest.
+5. It creates the `vX.Y.Z` tag and a GitHub Release with notes generated from the merged PRs, the image reference with digest, and the SBOM.
+
+The approval on the feature PR is the release approval; there is no separate release PR.
 
 **Branch protection on main** (every deployable repo and template)
 
-- Changes only through pull requests, squash merge only.
+- Changes only through pull requests, squash merge only, with the PR title as the default commit message.
 - Required checks: lint and tests, image build and scan, PR title.
 - At least one approval.
 
@@ -171,7 +174,7 @@ bdc-assist/ci/
     test-python.yml     # uv sync --frozen, ruff, pytest
     test-node.yml       # npm ci, lint, test, build
     build-image.yml     # build, Trivy scan, SBOM, sign, push; outputs the digest
-    release.yml         # release-please, then tag promotion of the built digest
+    release.yml         # next version from commits, tag promotion of the built digest, GitHub Release
     pr-title.yml        # Conventional Commits check on PR titles
     chart-check.yml     # helm lint, helm template, kubeconform (used by the deploy repo)
   templates/
@@ -193,7 +196,7 @@ bdc-assist/ci/
 | --- | --- | --- |
 | `test-python.yml`, `test-node.yml` | PRs and main | `contents: read` |
 | `build-image.yml` | PRs (no push) and main (push) | `contents: read`, `packages: write`, `id-token: write` |
-| `release.yml` | main, after the image job | `contents: write`, `pull-requests: write`, `packages: write`, `id-token: write` |
+| `release.yml` | main, after the image job | `contents: write`, `packages: write` |
 | `pr-title.yml` | PRs | `pull-requests: read` |
 
 **Caller file in each repo** (`.github/workflows/ci.yml`)
@@ -201,19 +204,28 @@ bdc-assist/ci/
 The release job runs after the image job in the same run, so a release always finds the image it promotes.
 
 ```yaml
+# Copy to .github/workflows/ci.yml. Node repos: use test-node.yml for the test job.
+# Templates (repos that don't deploy): set push: false and leave out the release job.
 name: ci
 on:
   pull_request:
+    types: [opened, edited, synchronize, reopened]  # edited: re-check a changed PR title
   push:
     branches: [main]
 permissions:
   contents: read
 jobs:
+  pr-title:
+    if: github.event_name == 'pull_request'
+    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.2.0
+    permissions:
+      pull-requests: read
   test:
-    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.0.0
+    if: github.event.action != 'edited'  # a title or description edit doesn't rerun the build
+    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.2.0
   image:
     needs: test
-    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.0.0
+    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.2.0
     permissions:
       contents: read
       packages: write
@@ -224,16 +236,13 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: image
-    uses: bdc-assist/ci/.github/workflows/release.yml@v1.0.0
+    uses: bdc-assist/ci/.github/workflows/release.yml@v1.2.0
     permissions:
       contents: write
-      pull-requests: write
       packages: write
-      id-token: write
     with:
       image: ${{ github.event.repository.name }}
       digest: ${{ needs.image.outputs.digest }}
-      release-type: python   # node for bdc-assist-client
 ```
 
 `dug-mcp`'s existing `build-push.yml` is deleted when its caller file lands.
@@ -371,8 +380,8 @@ Eight steps, in this order. `dug-mcp` is the pilot because it already builds an 
    - Done when: each image builds, signs and runs `--help` as UID `10001`, and each repo has an issue listing where the job falls short of the batch job contract. The agent fixes nothing in that list without approval.
 5. **Templates.** `r-assist`, `r-doc-mcp`, `r-doc-builder` get the Dockerfile and a caller file that builds and scans but never pushes.
    - Done when: CI passes on each template with no image pushed.
-6. **Releases.** release-please config, the PR-title check, and branch protection (an org admin applies the protection rules).
-   - Done when: each deployable repo has an open release PR for `v0.1.0`; merging the `dug-mcp` one creates the tag and adds `0.1.0` and `0.1` to the existing digest, with no new build.
+6. **Releases.** The PR-title and release jobs in each caller, and branch protection (an org admin applies the protection rules).
+   - Done when: merging the caller change in each deployable repo creates `v0.1.0` and adds `0.1.0` and `0.1` to that merge's digest, with no new build; the next `fix:` merge in `dug-mcp` creates `v0.1.1` the same way.
 7. **Deploy repo.** `bdc-assist/deploy` with the `common` library chart, one thin chart per app, dev values files, the scripts and `chart-check.yml`.
    - Done when: every values file renders and validates, and a test PR that pins a tag instead of a digest fails CI.
 8. **First dev deploy.** Run `deploy.sh` for each app into the infra team's dev cluster.
@@ -386,9 +395,9 @@ The agent can start steps 1 and 2 with the first three unanswered; the rest are 
 - [ ] Keyless cosign records every signature in Sigstore's public transparency log. Is that acceptable for the ATO, or should images be signed with a key held in AWS KMS? (step 1)
 - [ ] Should GHCR images be public, like the repos, or private? Private images need a pull secret in every cluster. (step 2)
 - [ ] Does anyone need arm64 images? `dug-mcp` builds them today. (step 2)
-- [ ] Should the package names in `pyproject.toml` (`r-assist`, `r-doc-mcp`, `r-doc-builder`, `dug-bot-kg`) be renamed to match their repos? release-please uses them in changelogs. (step 6)
-- [ ] release-please with Conventional Commits, or tags cut by hand? (step 6)
-- [ ] Who approves releases, for the CODEOWNERS file in each repo? (step 6)
+- [x] ~~Should the package names in `pyproject.toml` be renamed to match their repos?~~ Moot: releases no longer use package names. (step 6)
+- [x] ~~release-please with Conventional Commits, or tags cut by hand?~~ Neither: every releasable merge is tagged automatically (`docs/decisions/0003-release-on-merge.md`). (step 6)
+- [x] ~~Who approves releases, for the CODEOWNERS file in each repo?~~ Moot: the feature PR's approval is the release approval. (step 6)
 - [ ] Is anything running today from `dug-mcp`'s own Kubernetes manifests that the new chart replaces? (step 7)
 - [ ] Which jobs run on a schedule, and how often? (step 7)
 - [ ] When should `bdc-doc-builder` be split into a build step that writes to S3 and a separate publish step? (follow-up)

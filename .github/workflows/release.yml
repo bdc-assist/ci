@@ -1,8 +1,10 @@
 name: release
 
-# release-please keeps one release PR open. When that PR merges, it tags vX.Y.Z and this
-# workflow promotes the image main already built for that commit. It never builds.
-# Needs release-please-config.json + .release-please-manifest.json in the caller repo.
+# Runs on every push to main, after the image job. When the commits since the last vX.Y.Z tag
+# include a feat, a fix or a breaking change, it cuts the next version: adds X.Y.Z and X.Y to the
+# image this run already built (it never builds), then creates the tag and a GitHub Release with
+# notes generated from the merged PRs. A repo's first release is v0.1.0. chore/docs/ci-only
+# merges don't release.
 
 on:
   workflow_call:
@@ -24,51 +26,77 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
       packages: write
+    concurrency:
+      group: release-${{ github.repository }}
+      cancel-in-progress: false
     steps:
-      - id: rp
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # tags and the commits since the last release
+          persist-credentials: false
 
-      - if: steps.rp.outputs.release_created == 'true'
+      # Tested by tests/release-version.sh, which runs this block against throwaway histories.
+      - id: version
+        name: Next version from Conventional Commits since the last tag
+        run: |
+          set -euo pipefail
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$GITHUB_SHA" 2>/dev/null || true)
+          log=$(git log --format='%s%n%b' "${last:+$last..}$GITHUB_SHA")
+          if [ -z "$last" ]; then
+            next=0.1.0 bump="first"
+          else
+            if grep -qE '^[a-z]+(\([^)]*\))?!: |^BREAKING[ -]CHANGE: ' <<<"$log"; then bump="major"
+            elif grep -qE '^feat(\([^)]*\))?: ' <<<"$log"; then bump="minor"
+            elif grep -qE '^fix(\([^)]*\))?: ' <<<"$log"; then bump="patch"
+            else echo "No feat, fix or breaking change since $last: no release."; exit 0
+            fi
+            IFS=. read -r major minor patch <<<"${last#v}"
+            case $bump in
+              major) if [ "$major" = 0 ]; then next=0.$((minor + 1)).0; else next=$((major + 1)).0.0; fi ;;
+              minor) next=$major.$((minor + 1)).0 ;;
+              patch) next=$major.$minor.$((patch + 1)) ;;
+            esac
+          fi
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+          echo "${last:-no previous tag} -> v$next ($bump)"
+
+      - if: steps.version.outputs.version
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - if: steps.rp.outputs.release_created == 'true'
+      - if: steps.version.outputs.version
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ACTOR: ${{ github.actor }}
           IMAGE: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}
           WANT: ${{ inputs.digest }}
-          SHA: ${{ steps.rp.outputs.sha }}
-          TAG: ${{ steps.rp.outputs.tag_name }}
+          VERSION: ${{ steps.version.outputs.version }}
           SIGNER: ^https://github.com/bdc-assist/ci/\.github/workflows/build-image\.yml@refs/tags/v
           ISSUER: https://token.actions.githubusercontent.com
         run: |
           set -euo pipefail
           digest_of() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
-          version=${TAG#v}
-          minor=${version%.*}
+          minor=${VERSION%.*}
           echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
-          digest=$(digest_of "$IMAGE:sha-${SHA::12}") \
-            || { echo "::error::$IMAGE:sha-${SHA::12} not found. A release never builds."; exit 1; }
+          digest=$(digest_of "$IMAGE:sha-${GITHUB_SHA::12}") \
+            || { echo "::error::$IMAGE:sha-${GITHUB_SHA::12} not found. A release never builds."; exit 1; }
           [ "$digest" = "$WANT" ] \
-            || { echo "::error::sha-${SHA::12} is $digest but this run pushed $WANT"; exit 1; }
+            || { echo "::error::sha-${GITHUB_SHA::12} is $digest but this run pushed $WANT"; exit 1; }
 
           cosign verify "$IMAGE@$digest" --certificate-oidc-issuer "$ISSUER" \
             --certificate-identity-regexp "$SIGNER" > /dev/null
 
-          docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:$minor" "$IMAGE@$digest"
-          for t in "$version" "$minor"; do
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:$minor" "$IMAGE@$digest"
+          for t in "$VERSION" "$minor"; do
             [ "$(digest_of "$IMAGE:$t")" = "$digest" ] \
               || { echo "::error::$IMAGE:$t does not point at $digest"; exit 1; }
           done
 
           cosign verify-attestation "$IMAGE@$digest" --type spdxjson --certificate-oidc-issuer "$ISSUER" \
             --certificate-identity-regexp "$SIGNER" | jq -r .payload | base64 -d | jq .predicate > sbom.spdx.json
-          gh release upload "$TAG" sbom.spdx.json --clobber
-          gh release edit "$TAG" --notes "$(gh release view "$TAG" --json body -q .body)
 
-          **Image:** \`$IMAGE@$digest\`
-          Tags: \`$version\`, \`$minor\`, \`sha-${SHA::12}\`. SBOM: \`sbom.spdx.json\` (also attested on the image)."
+          # Creates the vX.Y.Z tag on this commit; notes list the PRs merged since the last release.
+          gh release create "v$VERSION" sbom.spdx.json --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes \
+            --notes "**Image:** \`$IMAGE@$digest\` (tags \`$VERSION\`, \`$minor\`, \`sha-${GITHUB_SHA::12}\`). SBOM: \`sbom.spdx.json\` (also attested on the image)."
