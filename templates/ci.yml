@@ -1,19 +1,25 @@
 # Copy to .github/workflows/ci.yml. Node repos: use test-node.yml for the test job.
-# The release job needs release-please-config.json + .release-please-manifest.json;
-# leave it out until the repo has them.
+# Templates (repos that don't deploy): set push: false and leave out the release job.
 name: ci
 on:
   pull_request:
+    types: [opened, edited, synchronize, reopened]  # edited: re-check a changed PR title
   push:
     branches: [main]
 permissions:
   contents: read
 jobs:
+  pr-title:
+    if: github.event_name == 'pull_request'
+    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.2.0
+    permissions:
+      pull-requests: read
   test:
-    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.0.0
+    if: github.event.action != 'edited'  # a title or description edit doesn't rerun the build
+    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.2.0
   image:
     needs: test
-    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.0.0
+    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.2.0
     permissions:
       contents: read
       packages: write
@@ -24,10 +30,9 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: image
-    uses: bdc-assist/ci/.github/workflows/release.yml@v1.0.0
+    uses: bdc-assist/ci/.github/workflows/release.yml@v1.2.0
     permissions:
       contents: write
-      pull-requests: write
       packages: write
     with:
       image: ${{ github.event.repository.name }}
