@@ -3,8 +3,9 @@
 image:
   repository: ghcr.io/bdc-assist/<repo>
   digest: ""            # set per environment; the render fails without a sha256 digest
-processes:
-  - port: 8000          # the image listens on $PORT, which the chart sets to this
+processes:               # a map keyed by process name; one entry: objects take the release's name
+  app:
+    port: 8000          # the image listens on $PORT, which the chart sets to this
     health: /health
     resources:
       requests: {cpu: 100m, memory: 256Mi}

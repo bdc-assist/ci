@@ -224,18 +224,18 @@ permissions:
 jobs:
   pr-title:
     if: github.event_name == 'pull_request'
-    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.3.0
+    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.4.0
     permissions:
       pull-requests: read
   chart:  # repos with a chart/ (see templates/chart/)
     if: github.event.action != 'edited'
-    uses: bdc-assist/ci/.github/workflows/chart-check.yml@v1.3.0
+    uses: bdc-assist/ci/.github/workflows/chart-check.yml@v1.4.0
   test:
     if: github.event.action != 'edited'  # a title or description edit doesn't rerun the build
-    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.3.0
+    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.4.0
   image:
     needs: test
-    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.3.0
+    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.4.0
     permissions:
       contents: read
       packages: write
@@ -246,7 +246,7 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: image
-    uses: bdc-assist/ci/.github/workflows/release.yml@v1.3.0
+    uses: bdc-assist/ci/.github/workflows/release.yml@v1.4.0
     permissions:
       contents: write
       packages: write
@@ -290,27 +290,41 @@ bdc-assist/deploy/                 # private
 - Ingress per process: its own host, or a path under a shared host (`stripPath` for apps that expect `/`). Apps whose clients follow absolute paths, such as the SSE MCP transport's `/messages/`, need their own host.
 - A NetworkPolicy only when `networkPolicy.enabled` (default off): RENCI already isolates each namespace (traffic only from the same namespace, the ingress controllers and monitoring). Turned on, it admits only the release's own pods, the ingress controller and the peers listed in `allowFrom`. Egress stays open; list it if a cluster requires.
 
-**Values shape** (service example; the full contract is in `charts/common/README.md`)
+**Values shape** (the full contract is in `charts/common/README.md`)
+
+The app chart's `values.yaml` holds the app's defaults; `processes` is a map keyed by process name, so an environment's values file overrides single fields instead of repeating the list.
 
 ```yaml
+# dug-mcp/chart/values.yaml (app defaults)
 image:
-  repository: ghcr.io/bdc-assist/dug-mcp     # app chart default
-  digest: sha256:<64 hex characters>         # env values, written by set-image.sh
-processes:                                   # one entry per process; most apps have one, unnamed
-  - name: server
+  repository: ghcr.io/bdc-assist/dug-mcp
+  digest: ""                                 # set per environment
+env:
+  MCP_SERVER_URL: "http://{{ .Release.Name }}-server:8000/sse"   # env values go through tpl
+processes:
+  server:
     port: 8000
     health: /health
-    resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 1Gi}}
-    ingress: {host: dug-mcp-dev.apps.renci.org}
-  - name: agent
+    resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 512Mi}}
+  agent:
     command: [sh, -c, "exec uvicorn agent_api:app --host 0.0.0.0 --port ${PORT}"]
     port: 8000
     health: /health
-    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
+    resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 512Mi}}
+```
+
+```yaml
+# bdc-assist/deploy envs/dev/dug-mcp.yaml (one environment)
+image:
+  digest: sha256:<64 hex characters>         # written by set-image.sh
 env:
-  REDIS_HOST: search-redis-master.bdc-search-dev
+  REDIS_HOST: search-redis-master.bdc-search-dev.svc.cluster.local
+  REDIS_GRAPH_NAME: test
 secretEnv:                                   # a Kubernetes Secret created out of band
   - {name: REDIS_PASSWORD, secret: search-redis-secret, key: password}
+processes:
+  server: {ingress: {host: dug-mcp.apps.renci.org}}
+  agent: {ingress: {host: dug-agent.apps.renci.org}}
 configFiles: {}                              # path -> content, mounted read-only
 persistence: {enabled: false}                # bdc-doc-mcp: its chroma data
 ```

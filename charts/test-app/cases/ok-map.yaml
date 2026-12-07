@@ -1,0 +1,18 @@
+# App chart defaults (map form); ok-map.override is the environment's values file.
+# assert: [select(.kind == "Ingress") | .spec.rules[0].host] | sort | join(",") == "agent-dev.apps.renci.org,server-dev.apps.renci.org"
+# assert: select(.kind == "Deployment" and .metadata.name == "t-agent") | .spec.template.spec.containers[0].env[] | select(.name == "MCP_SERVER_URL") | .value == "http://t-server:8000/sse"
+# assert: select(.kind == "Deployment" and .metadata.name == "t-agent") | .spec.template.spec.containers[0].command[2] == "exec uvicorn agent_api:app --host 0.0.0.0 --port ${PORT}"
+# assert: select(.kind == "Deployment" and .metadata.name == "t-server") | .spec.template.spec.containers[0].resources.limits.memory == "1Gi"
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+env:
+  MCP_SERVER_URL: "http://{{ .Release.Name }}-server:8000/sse"
+processes:
+  server:
+    port: 8000
+    health: /health
+    resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 512Mi}}
+  agent:
+    command: [sh, -c, "exec uvicorn agent_api:app --host 0.0.0.0 --port ${PORT}"]
+    port: 8000
+    health: /health
+    resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 512Mi}}
