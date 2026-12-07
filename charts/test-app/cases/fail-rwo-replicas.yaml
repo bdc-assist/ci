@@ -1,0 +1,4 @@
+# expect: ReadWriteOnce
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+persistence: {enabled: true}
+processes: [{port: 8000, health: /health, replicas: 2, resources: {requests: {cpu: 1m, memory: 1Mi}, limits: {memory: 1Mi}}}]

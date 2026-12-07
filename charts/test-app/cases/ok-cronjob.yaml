@@ -1,0 +1,5 @@
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+job:
+  schedule: "0 2 * * *"
+  command: [python, -m, r_doc_builder.ingest, --build]
+  resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}

@@ -1,0 +1,4 @@
+# helm dependency downloads and packages
+charts/*/charts/
+charts/*/Chart.lock
+dist/

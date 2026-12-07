@@ -1,0 +1,5 @@
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+job:
+  runId: 20261207-2015
+  command: [build-kg, /data/in, --out, /tmp/out]
+  resources: {requests: {cpu: "1", memory: 2Gi}, limits: {memory: 4Gi}}

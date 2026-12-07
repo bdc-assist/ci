@@ -2,9 +2,9 @@ name: release
 
 # Runs on every push to main, after the image job. When the commits since the last vX.Y.Z tag
 # include a feat, a fix or a breaking change, it cuts the next version: adds X.Y.Z and X.Y to the
-# image this run already built (it never builds), then creates the tag and a GitHub Release with
-# notes generated from the merged PRs. A repo's first release is v0.1.0. chore/docs/ci-only
-# merges don't release.
+# image this run already built (it never builds), publishes the repo's chart/ with that version if
+# there is one, then creates the tag and a GitHub Release with notes generated from the merged PRs.
+# A repo's first release is v0.1.0. chore/docs/ci-only merges don't release.
 
 on:
   workflow_call:
@@ -64,11 +64,17 @@ jobs:
       - if: steps.version.outputs.version
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
+      - if: steps.version.outputs.version && hashFiles('chart/Chart.yaml') != ''
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+
       - if: steps.version.outputs.version
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
           IMAGE: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}
           WANT: ${{ inputs.digest }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -97,6 +103,18 @@ jobs:
           cosign verify-attestation "$IMAGE@$digest" --type spdxjson --certificate-oidc-issuer "$ISSUER" \
             --certificate-identity-regexp "$SIGNER" | jq -r .payload | base64 -d | jq .predicate > sbom.spdx.json
 
+          notes="**Image:** \`$IMAGE@$digest\` (tags \`$VERSION\`, \`$minor\`, \`sha-${GITHUB_SHA::12}\`). SBOM: \`sbom.spdx.json\` (also attested on the image)."
+
+          # A repo with a chart/ publishes it with the same version: oci://ghcr.io/<owner>/charts/<chart>.
+          if [ -f chart/Chart.yaml ]; then
+            chart=$(yq '.name' chart/Chart.yaml)
+            echo "$GH_TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+            helm dependency build chart
+            helm package chart --version "$VERSION" --app-version "$VERSION" -d dist
+            helm push "dist/$chart-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+            notes="$notes
+          **Chart:** \`oci://ghcr.io/$OWNER/charts/$chart\` version \`$VERSION\`."
+          fi
+
           # Creates the vX.Y.Z tag on this commit; notes list the PRs merged since the last release.
-          gh release create "v$VERSION" sbom.spdx.json --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes \
-            --notes "**Image:** \`$IMAGE@$digest\` (tags \`$VERSION\`, \`$minor\`, \`sha-${GITHUB_SHA::12}\`). SBOM: \`sbom.spdx.json\` (also attested on the image)."
+          gh release create "v$VERSION" sbom.spdx.json --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes --notes "$notes"

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: test-app
+description: Exercises the common library chart in tests/charts.sh; never published.
+type: application
+version: 0.0.0
+appVersion: "0.0.0"
+dependencies:
+  - name: common
+    version: 0.0.0
+    repository: file://../common

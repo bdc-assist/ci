@@ -1,0 +1,3 @@
+# expect: resources.requests and resources.limits.memory are required
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+processes: [{port: 8000, health: /health}]

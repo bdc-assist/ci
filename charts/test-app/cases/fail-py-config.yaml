@@ -1,0 +1,4 @@
+# expect: is code
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+configFiles: {/app/examples/bdc/nodes.py: 'x = 1'}
+processes: [{port: 8000, health: /health, resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 128Mi}}}]

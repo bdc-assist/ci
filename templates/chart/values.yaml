@@ -1,0 +1,15 @@
+# The app's defaults; an environment overrides them in bdc-assist/deploy envs/<env>/<release>.yaml.
+# Contract: bdc-assist/ci charts/common/README.md.
+image:
+  repository: ghcr.io/bdc-assist/<repo>
+  digest: ""            # set per environment; the render fails without a sha256 digest
+processes:
+  - port: 8000          # the image listens on $PORT, which the chart sets to this
+    health: /health
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 512Mi}
+# A job instead (remove processes):
+# job:
+#   command: [<cli>, --help]
+#   resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
