@@ -1,0 +1,3 @@
+# expect: job.runId is required
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+job: {command: [x], resources: {requests: {cpu: 1m, memory: 1Mi}, limits: {memory: 1Mi}}}

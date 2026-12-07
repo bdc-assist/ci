@@ -174,14 +174,19 @@ bdc-assist/ci/
     test-python.yml     # uv sync --frozen, ruff, pytest
     test-node.yml       # npm ci, lint, test, build
     build-image.yml     # build, Trivy scan, SBOM, sign, push; outputs the digest
-    release.yml         # next version from commits, tag promotion of the built digest, GitHub Release
+    release.yml         # next version from commits, tag promotion of the built digest, chart, GitHub Release
     pr-title.yml        # Conventional Commits check on PR titles
-    chart-check.yml     # helm lint, helm template, kubeconform (used by the deploy repo)
+    chart-check.yml     # helm lint, helm template, kubeconform for an app's chart/
+    publish-charts.yml  # on a ci tag: publishes charts/common to oci://ghcr.io/bdc-assist/charts
+  charts/
+    common/             # the library chart every app chart depends on
+    test-app/           # exercises common in tests/charts.sh; never published
   templates/
     Dockerfile.python
     Dockerfile.web
     dockerignore
     ci.yml              # the caller file copied into each repo
+    chart/              # an app chart to copy into a repo's chart/
   STANDARD.md           # this spec, kept with the code
 ```
 
@@ -198,6 +203,8 @@ bdc-assist/ci/
 | `build-image.yml` | PRs (no push) and main (push) | `contents: read`, `packages: write`, `id-token: write` |
 | `release.yml` | main, after the image job | `contents: write`, `packages: write` |
 | `pr-title.yml` | PRs | `pull-requests: read` |
+| `chart-check.yml` | PRs and main | `contents: read` |
+| `publish-charts.yml` | ci tags | `contents: read`, `packages: write` |
 
 **Caller file in each repo** (`.github/workflows/ci.yml`)
 
@@ -217,15 +224,18 @@ permissions:
 jobs:
   pr-title:
     if: github.event_name == 'pull_request'
-    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.2.1
+    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.3.0
     permissions:
       pull-requests: read
+  chart:  # repos with a chart/ (see templates/chart/)
+    if: github.event.action != 'edited'
+    uses: bdc-assist/ci/.github/workflows/chart-check.yml@v1.3.0
   test:
     if: github.event.action != 'edited'  # a title or description edit doesn't rerun the build
-    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.2.1
+    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.3.0
   image:
     needs: test
-    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.2.1
+    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.3.0
     permissions:
       contents: read
       packages: write
@@ -236,7 +246,7 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: image
-    uses: bdc-assist/ci/.github/workflows/release.yml@v1.2.1
+    uses: bdc-assist/ci/.github/workflows/release.yml@v1.3.0
     permissions:
       contents: write
       packages: write
@@ -249,70 +259,72 @@ jobs:
 
 ## Helm deployment standard
 
-Every app deploys from a thin chart that uses one shared library chart, configured by a values file per environment and namespace. A script runs Helm today; automated CD will call the same script or replace it later.
+Each app repo carries its own chart, built on one shared library chart; a deploy repo holds what differs per environment and the script that runs Helm. Automated CD will call the same script or replace it later.
+
+**Where things live**
 
 ```
-bdc-assist/deploy/
-  charts/
-    common/               # library chart: service, web and job templates
-    bdc-assist/           # thin app charts: Chart.yaml + values.schema.json
-    bdc-assist-client/
-    bdc-doc-mcp/
-    bdc-doc-builder/
-    dug-kg-builder/
-    dug-mcp/
-  envs/
-    dev/
-      app/<app>.yaml        # services and web client
-      pipelines/<app>.yaml  # jobs
-  scripts/
-    deploy.sh             # helm upgrade --install for one app
-    set-image.sh          # writes a new digest into a values file
+bdc-assist/ci/charts/common/       # library chart: renders a service, web app or job from values
+<app repo>/chart/                  # thin app chart: Chart.yaml (depends on common), values.yaml
+                                   # (app defaults), templates/app.yaml, ci-values.yaml (for chart-check)
+bdc-assist/deploy/                 # private
+  envs/dev/releases.yaml           # namespace + each release: its chart and chart version
+  envs/dev/<release>.yaml          # that release's values: image digest, hosts, env, secret refs, config
+  scripts/deploy.sh                # helm upgrade --install one release, or all
+  scripts/set-image.sh             # writes a new digest (and chart version) into an env
+  scripts/run-pipeline.sh          # runs job releases in order (stopgap until a workflow engine)
 ```
 
-**What the `common` chart guarantees for every app**
+- A chart changes in the same PR as the code it deploys. On each release, `release.yml` publishes the chart to `oci://ghcr.io/bdc-assist/charts/<app>` with the app's version; `common` is published there with each ci tag.
+- One Helm release per app. Experiments are extra releases of the same chart with their own values file (for example `dug-mcp-bdc-all` on another graph); there is no umbrella chart, so one app's failed upgrade rolls back only that app.
 
-- The image is rendered as `repository@digest`. A missing or non-digest value fails the render.
-- Pod security: non-root UID `10001`, read-only root filesystem with an `emptyDir` at `/tmp`, no privilege escalation, all capabilities dropped, the default seccomp profile.
-- Resource requests and a memory limit on every container.
-- A default-deny NetworkPolicy plus the allows the values file lists.
-- Secrets only through ExternalSecret references, never inline values.
+**What the `common` chart guarantees for every app** (refusing to render otherwise)
 
-**Values shape** (service example)
+- The image is rendered as `repository@digest`; a tag, a missing digest or a non-sha256 digest fails the render.
+- Pod security: non-root UID `10001`, read-only root filesystem with an `emptyDir` at `/tmp`, no privilege escalation, all capabilities dropped, the default seccomp profile, no service-account token.
+- Resource requests and a memory limit on every container; a health endpoint for every service process.
+- `PORT` set to each process's port; probes on its health path.
+- Secrets only as references to a Kubernetes Secret (`secretEnv`), never inline values.
+- Config files mounted read-only, never `.py`; a config change restarts the pods (a file mounted with `subPath` never updates in a running pod).
+- Persistent data on one ReadWriteOnce volume, kept when the release is deleted, with a single replica and `Recreate` updates.
+- Ingress per process: its own host, or a path under a shared host (`stripPath` for apps that expect `/`). Apps whose clients follow absolute paths, such as the SSE MCP transport's `/messages/`, need their own host.
+- A NetworkPolicy only when `networkPolicy.enabled` (default off): RENCI already isolates each namespace (traffic only from the same namespace, the ingress controllers and monitoring). Turned on, it admits only the release's own pods, the ingress controller and the peers listed in `allowFrom`. Egress stays open; list it if a cluster requires.
+
+**Values shape** (service example; the full contract is in `charts/common/README.md`)
 
 ```yaml
 image:
-  repository: ghcr.io/bdc-assist/dug-mcp
-  digest: sha256:<64 hex characters>
-processes:                     # one entry per process; most apps have one
-  - name: mcp-server
-    command: ["<entrypoint>", "--transport", "sse"]
+  repository: ghcr.io/bdc-assist/dug-mcp     # app chart default
+  digest: sha256:<64 hex characters>         # env values, written by set-image.sh
+processes:                                   # one entry per process; most apps have one, unnamed
+  - name: server
     port: 8000
-    health: /healthz
-    replicas: 1
-    resources:
-      requests: {cpu: 250m, memory: 512Mi}
-      limits: {memory: 1Gi}
-  - name: agent-api
-    command: ["<entrypoint>"]
+    health: /health
+    resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 1Gi}}
+    ingress: {host: dug-mcp-dev.apps.renci.org}
+  - name: agent
+    command: [sh, -c, "exec uvicorn agent_api:app --host 0.0.0.0 --port ${PORT}"]
     port: 8000
-    health: /healthz
+    health: /health
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
 env:
-  LOG_LEVEL: info
-secretEnv:                     # synced from Secrets Manager by External Secrets
-  - name: OPENAI_API_KEY
-    key: dev/dug-mcp/openai-api-key
-persistence:                   # bdc-doc-mcp only, for its Chroma data
-  enabled: false
+  REDIS_HOST: search-redis-master.bdc-search-dev
+secretEnv:                                   # a Kubernetes Secret created out of band
+  - {name: REDIS_PASSWORD, secret: search-redis-secret, key: password}
+configFiles: {}                              # path -> content, mounted read-only
+persistence: {enabled: false}                # bdc-doc-mcp: its chroma data
 ```
 
 A job chart replaces `processes` with a `job` block (see the batch job contract below).
 
 **Deploying**
 
-- `scripts/deploy.sh <env> <namespace> <app>` runs `helm upgrade --install` with `--atomic --wait --timeout 10m` and the matching values file.
-- To ship a new build, run `scripts/set-image.sh <env> <namespace> <app> <digest>`, open a PR with the change, and run the deploy script after it merges.
-- The deploy repo's own CI runs `chart-check.yml` on every PR: lint, render every values file, validate with kubeconform, and verify the signature of every pinned digest.
+- `scripts/deploy.sh <env> <release|all>` runs `helm upgrade --install <release> oci://ghcr.io/bdc-assist/charts/<chart> --version <v>` with `--atomic --wait --timeout 10m`, the namespace from `releases.yaml` and the release's values file.
+- To ship a new build, run `scripts/set-image.sh <env> <release> <digest> [<chart version>]`, open a PR with the change, and run the deploy script after it merges.
+- The deploy repo's CI renders every release with its pinned chart, validates the result with kubeconform, verifies the signature of every pinned digest, and fails on anything not pinned by digest.
+- App repos run `chart-check.yml` on every PR: lint, render with `chart/ci-values.yaml`, kubeconform.
+
+**Dev environment:** RENCI's Sterling cluster, namespace `bdc-assist-dev`; ingress class `nginx`, TLS from cert-manager (`letsencrypt` or `zerossl`), hosts under `apps.renci.org`, storage class `basic`.
 
 ## Batch job contract
 
@@ -332,13 +344,15 @@ A pipeline step is a container that runs one CLI command, takes its inputs as ar
 ```yaml
 job:
   command: ["build-kg", "--input", "<input uri>", "--output", "<output uri>"]
+  runId: 20261207-1530         # one-off Job: deploy.sh / run-pipeline.sh set it; the Job is <release>-<runId>
   schedule: ""                 # empty = one-off Job; a cron string = CronJob
   backoffLimit: 3
   activeDeadlineSeconds: 14400
   ttlSecondsAfterFinished: 86400
+  resources: {requests: {cpu: "1", memory: 2Gi}, limits: {memory: 4Gi}}
 ```
 
-The `common` chart sets `RUN_ID` to the Job's name and adds a pod failure policy that fails the Job at once on any exit code other than `0` or `75`.
+The `common` chart sets `RUN_ID` to the Job's name and adds a pod failure policy that fails the Job at once on any exit code other than `0` or `75` (a node drain doesn't count against the step).
 
 **Running a multi-step pipeline before an engine exists:** `scripts/run-pipeline.sh` in the deploy repo creates each step's Job in order and waits for it to complete. It is a stopgap and goes away when an engine is chosen.
 
@@ -348,15 +362,15 @@ The `common` chart sets `RUN_ID` to the Job's name and adds a pod failure policy
 
 ## Configuration and secrets
 
-All configuration reaches a container at runtime, from the deploy repo or Secrets Manager; nothing environment-specific is baked into an image.
+All configuration reaches a container at runtime, from the deploy repo or a Kubernetes Secret; nothing environment-specific is baked into an image.
 
 | What | Where it lives | How it reaches the pod |
 | --- | --- | --- |
 | Plain settings (URLs, model names, log level) | `env:` in the app's values file | Environment variables |
-| Secrets (API keys, ingest tokens) | AWS Secrets Manager, at `<env>/<app>/<name>` | External Secrets Operator syncs a Kubernetes Secret, exposed as environment variables |
+| Secrets (API keys, ingest tokens) | A Kubernetes Secret in the namespace, created out of band (never in git); External Secrets once a secret store exists | `secretEnv` references in the values file, exposed as environment variables |
 | Code in a config folder (`nodes.py`, `interceptors.py`) | The app repo | Baked into the image; never mounted |
-| Config YAML (prompts, predefined responses, project settings, MCP server list, source lists) | Defaults in the app repo, so in the image; a deployment's own YAML in `envs/<env>/<namespace>/<app>-config/` in the deploy repo | `CONFIG_DIR` picks a folder in the image. A ConfigMap mounted read-only replaces single files (for example `mcp_servers.yaml`) or, for a YAML-only bot, the whole folder |
-| Web client settings | `config.json` in the client's values | A ConfigMap mounted at `/config.json` |
+| Config YAML (prompts, predefined responses, project settings, MCP server list, source lists) | Defaults in the app repo, so in the image; a deployment's own YAML in `configFiles` of its values file in the deploy repo | `CONFIG_DIR` picks a folder in the image. `configFiles` mounts files read-only over the image's copies (for example `mcp_servers.yaml`) or into a folder `CONFIG_DIR` points at, for a YAML-only bot |
+| Web client settings | `config.json` in `configFiles` of the client's values | Mounted at `/usr/share/nginx/html/config.json`, served as `/config.json` |
 
 **Rules**
 
@@ -364,7 +378,7 @@ All configuration reaches a container at runtime, from the deploy repo or Secret
 - Values files set every service URL explicitly. Defaults such as `http://127.0.0.1:8000` are for local runs only.
 - Code reaches a container only through its image, so it is always scanned and signed. The `common` chart refuses a config ConfigMap that contains `.py` files. A bot that needs its own code is its own repo made from the template, with its own image.
 - Prefer env vars for what differs per environment: `<SERVER>_URL` overrides a server's address, `secretEnv` its credentials. Mount YAML when the content differs: another server list, other prompts, or a different YAML-only bot on the same engine image.
-- A deploy PR pins the image digest and the mounted YAML together. The app validates its config at startup, and `chart-check.yml` loads each mounted config with its pinned image, so a mismatch fails CI instead of a rollout.
+- A deploy PR pins the image digest and the mounted YAML together. The app validates its config at startup (a bad config fails the rollout, and `--atomic` rolls it back), and the deploy repo's CI renders it with the pinned chart.
 
 ## Work order
 
@@ -382,22 +396,22 @@ Eight steps, in this order. `dug-mcp` is the pilot because it already builds an 
    - Done when: CI passes on each template with no image pushed.
 6. **Releases.** The PR-title and release jobs in each caller, and branch protection (an org admin applies the protection rules).
    - Done when: merging the caller change in each deployable repo creates `v0.1.0` and adds `0.1.0` and `0.1` to that merge's digest, with no new build; the next `fix:` merge in `dug-mcp` creates `v0.1.1` the same way.
-7. **Deploy repo.** `bdc-assist/deploy` with the `common` library chart, one thin chart per app, dev values files, the scripts and `chart-check.yml`.
-   - Done when: every values file renders and validates, and a test PR that pins a tag instead of a digest fails CI.
-8. **First dev deploy.** Run `deploy.sh` for each app into the infra team's dev cluster.
+7. **Charts and deploy repo.** The `common` library chart and `chart-check.yml` in ci; a `chart/` in each deployable repo (dug-mcp first); `bdc-assist/deploy` with the dev releases, their values files and the scripts.
+   - Done when: every release renders and validates, and a test PR that pins a tag instead of a digest fails CI.
+8. **First dev deploy.** Run `deploy.sh dev all` into `bdc-assist-dev` on RENCI's cluster.
    - Done when: every service is healthy, the client loads in a browser, and a one-off run of each job completes. For a job whose contract gaps from step 4 are fixed, the run also writes `result.json`, and a rerun with the same `RUN_ID` creates no duplicates.
 
 ## Open questions
 
 The agent can start steps 1 and 2 with the first three unanswered; the rest are needed by the step named.
 
-- [ ] Are `bdc-assist/ci` and `bdc-assist/deploy` the right names for the two new repos, and who in the org creates them? (step 1)
+- [x] ~~Are `bdc-assist/ci` and `bdc-assist/deploy` the right names for the two new repos, and who in the org creates them?~~ Yes; created by the rollout's owner (`deploy` private). (step 1)
 - [ ] Keyless cosign records every signature in Sigstore's public transparency log. Is that acceptable for the ATO, or should images be signed with a key held in AWS KMS? (step 1)
-- [ ] Should GHCR images be public, like the repos, or private? Private images need a pull secret in every cluster. (step 2)
-- [ ] Does anyone need arm64 images? `dug-mcp` builds them today. (step 2)
+- [x] ~~Should GHCR images be public, like the repos, or private?~~ Public, and so are the charts. (step 2)
+- [x] ~~Does anyone need arm64 images?~~ No: `linux/amd64` only. (step 2)
 - [x] ~~Should the package names in `pyproject.toml` be renamed to match their repos?~~ Moot: releases no longer use package names. (step 6)
 - [x] ~~release-please with Conventional Commits, or tags cut by hand?~~ Neither: every releasable merge is tagged automatically (`docs/decisions/0003-release-on-merge.md`). (step 6)
 - [x] ~~Who approves releases, for the CODEOWNERS file in each repo?~~ Moot: the feature PR's approval is the release approval. (step 6)
-- [ ] Is anything running today from `dug-mcp`'s own Kubernetes manifests that the new chart replaces? (step 7)
-- [ ] Which jobs run on a schedule, and how often? (step 7)
+- [x] ~~Is anything running today from `dug-mcp`'s own Kubernetes manifests that the new chart replaces?~~ Yes: the `dug-search` and `dug-bdc-all` releases in `bdc-assist-dev`, from the chart in dug-mcp's `k8s/chart`; the step 8 releases replace them. (step 7)
+- [x] ~~Which jobs run on a schedule, and how often?~~ None yet: one-off runs until the jobs meet the batch job contract. (step 7)
 - [ ] When should `bdc-doc-builder` be split into a build step that writes to S3 and a separate publish step? (follow-up)

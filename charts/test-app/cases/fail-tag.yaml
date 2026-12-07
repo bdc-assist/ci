@@ -1,0 +1,3 @@
+# expect: must not carry a tag
+image: {repository: ghcr.io/bdc-assist/test-app:latest, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+processes: [{port: 8000, health: /health, resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 128Mi}}}]

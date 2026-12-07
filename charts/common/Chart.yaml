@@ -1,0 +1,7 @@
+apiVersion: v2
+name: common
+description: >-
+  Library chart every bdc-assist app chart depends on. It renders the whole app from values and
+  enforces the standard: images by digest, UID 10001, read-only root, resources on every container.
+type: library
+version: 0.0.0  # set from the ci tag when published (publish-charts.yml)

@@ -1,0 +1,11 @@
+# Copy templates/chart/ to <repo>/chart/ and set name to the repo (image) name.
+apiVersion: v2
+name: <repo>
+description: <one line: what the app is>
+type: application
+version: 0.0.0       # release.yml publishes the chart with the app's release version
+appVersion: "0.0.0"
+dependencies:
+  - name: common
+    version: 1.3.0   # a bdc-assist/ci tag; bump it with the ci version
+    repository: oci://ghcr.io/bdc-assist/charts

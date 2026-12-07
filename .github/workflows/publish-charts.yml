@@ -1,0 +1,38 @@
+name: publish-charts
+
+# A ci tag vX.Y.Z publishes charts/common as oci://ghcr.io/<owner>/charts/common:X.Y.Z, the
+# version app charts depend on. Rerun by hand for an existing tag if a publish failed.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      - env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_REF == refs/tags/v* ]] || { echo "::error::run this on a vX.Y.Z tag"; exit 1; }
+          version=${GITHUB_REF_NAME#v}
+          echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          helm package charts/common --version "$version" -d dist
+          helm push "dist/common-$version.tgz" "oci://ghcr.io/$OWNER/charts"
+          echo "Published \`oci://ghcr.io/$OWNER/charts/common:$version\`" >> "$GITHUB_STEP_SUMMARY"

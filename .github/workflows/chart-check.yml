@@ -1,0 +1,48 @@
+name: chart-check
+
+# Lints and renders an app's chart (chart/, built on the common library chart) with the values a
+# test render needs, and validates the result against Kubernetes schemas.
+
+on:
+  workflow_call:
+    inputs:
+      chart:
+        description: Path of the app chart
+        type: string
+        default: chart
+      values:
+        description: Values for the test render (at least image.digest; job.runId for a job)
+        type: string
+        default: chart/ci-values.yaml
+      kubernetes-version:
+        description: Schemas to validate against (the dev cluster runs 1.31)
+        type: string
+        default: "1.31.0"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      - env:
+          CHART: ${{ inputs.chart }}
+          VALUES: ${{ inputs.values }}
+          K8S: ${{ inputs.kubernetes-version }}
+          # ghcr.io/yannh/kubeconform:v0.8.0
+          KUBECONFORM: ghcr.io/yannh/kubeconform@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+        run: |
+          set -euo pipefail
+          helm dependency build "$CHART"
+          helm lint "$CHART" -f "$VALUES"
+          helm template ci "$CHART" -f "$VALUES" > rendered.yaml
+          docker run --rm -i "$KUBECONFORM" -strict -summary -kubernetes-version "$K8S" - < rendered.yaml

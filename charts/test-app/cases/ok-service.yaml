@@ -1,0 +1,26 @@
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+env: {LOG_LEVEL: info, PORT_OVERRIDE_TEST: "1"}
+secretEnv:
+  - {name: OPENAI_API_KEY, secret: test-app-secrets, key: openai-api-key}
+configFiles:
+  /app/examples/bdc/mcp_servers.yaml: |
+    r_doc_mcp: {transport: streamable_http, url: "http://doc:8000/mcp"}
+ingress:
+  annotations: {nginx.ingress.kubernetes.io/enable-cors: "true"}
+networkPolicy:
+  enabled: true
+  allowFrom:
+    - podSelector: {matchLabels: {app.kubernetes.io/instance: bdc-assist}}
+processes:
+  - name: server
+    port: 8000
+    health: /health
+    command: [sh, -c, "exec python server.py --port ${PORT}"]
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
+    ingress: {host: test-app-dev.apps.renci.org}
+  - name: agent
+    port: 8000
+    health: /health
+    replicas: 2
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
+    ingress: {host: one.apps.renci.org, path: /agent, stripPath: true, tls: false}
