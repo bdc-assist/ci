@@ -36,6 +36,7 @@ file in `bdc-assist/deploy` overrides them.
 | `command`, `args` [image's] | Override the image's entrypoint, e.g. a second process of the same image. |
 | `replicas` [`1`] | |
 | `env` [`{}`] | Extra env for this process only. |
+| `secretEnv` [`[]`] | Secret refs for this process only (same shape as the top-level `secretEnv`), so a credential reaches only the container that uses it. |
 | `ingress.host` [none] | Public host (`<host>-tls` certificate from cert-manager). None: in-cluster only. |
 | `ingress.path` [`/`], `ingress.stripPath` [`false`] | Serve under a path of a shared host; `stripPath` removes the prefix before the app sees it. Clients that follow absolute paths (the SSE MCP transport's `/messages/`) need their own host. |
 | `ingress.tls` [`true`] | `false` for the other ingresses of a shared host, so one owns the certificate. |
@@ -51,6 +52,7 @@ file in `bdc-assist/deploy` overrides them.
 | `schedule` [`""`] | A cron string makes it a CronJob (no `runId`; `RUN_ID` is each Job's generated name). |
 | `backoffLimit` [`3`], `activeDeadlineSeconds` [`14400`], `ttlSecondsAfterFinished` [`86400`] | |
 | `env` [`{}`] | Extra env for the job. |
+| `secretEnv` [`[]`] | Secret refs for the job only. |
 
 Every job retries only on exit code `75`; any other non-zero exit fails the Job at once, and a node
 drain doesn't count as a failure.

@@ -116,7 +116,7 @@ spec:
             - name: http
               containerPort: {{ $port }}
           env:
-            {{- include "common.env" (list $root $p.env (list (dict "name" "PORT" "value" (toString $port)))) | nindent 12 }}
+            {{- include "common.env" (list $root $p.env (list (dict "name" "PORT" "value" (toString $port))) $p.secretEnv) | nindent 12 }}
           readinessProbe:
             httpGet: {path: {{ $health }}, port: http}
             periodSeconds: 10
@@ -289,7 +289,7 @@ spec:
       image: {{ include "common.image" $root }}
       command: {{ required "job.command is required" $j.command | toJson }}
       env:
-        {{- include "common.env" (list $root $j.env (list (dict "name" "RUN_ID" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.labels['batch.kubernetes.io/job-name']"))))) | nindent 8 }}
+        {{- include "common.env" (list $root $j.env (list (dict "name" "RUN_ID" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.labels['batch.kubernetes.io/job-name']")))) $j.secretEnv) | nindent 8 }}
       resources:
         {{- include "common.resources" (list $j.resources "job") | nindent 8 }}
       securityContext:
