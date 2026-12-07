@@ -16,9 +16,9 @@ file in `bdc-assist/deploy` overrides them.
 | `image.digest` | `sha256:<64 hex>`; required. Written per environment by `set-image.sh`. |
 | `imagePullSecrets` [`[]`] | Secret names, for private images only. |
 | `nameOverride` [release name] | Base name of every object. |
-| `processes` | A service or web app: one entry per process (see below). Exactly one of `processes` / `job`. |
+| `processes` | A service or web app, one entry per process (see below). Prefer a **map keyed by process name**: Helm merges maps, so an environment sets one field of one process (`processes.agent.ingress.host`) without repeating the rest. A list also works but is replaced whole by any override. Exactly one of `processes` / `job`. |
 | `job` | A run-to-completion job (see below). |
-| `env` [`{}`] | Plain environment variables for every container. |
+| `env` [`{}`] | Plain environment variables for every container. Values go through `tpl`, so a default may use `{{ .Release.Name }}` (e.g. `http://{{ .Release.Name }}-server:8000/sse`). |
 | `secretEnv` [`[]`] | `{name, secret, key}`: an env var from a key of a Kubernetes Secret created out of band. |
 | `configFiles` [`{}`] | `<absolute path>: <content>`, mounted read-only (ConfigMap + `subPath`). `.py` paths are refused: code comes only from the image. A change restarts the pods. |
 | `persistence` [`enabled: false`, `mountPath: /data`, `size: 1Gi`, `storageClass: ""`, `existingClaim: ""`] | One ReadWriteOnce volume, kept when the release is deleted. Only with a single process and one replica; updates use `Recreate`. |
@@ -29,7 +29,7 @@ file in `bdc-assist/deploy` overrides them.
 
 | Key | Meaning |
 | --- | --- |
-| `name` [none] | Objects are `<name>-<process name>`, or `<name>` for an unnamed process. |
+| key / `name` | The map key (or a list entry's `name`). Objects are `<name>-<key>`; a one-entry map or an unnamed list entry uses `<name>` alone. |
 | `port` | Required. The container listens on it; the chart sets `PORT` to it. The Service exposes the same port. |
 | `health` | Required. HTTP path for the readiness and liveness probes. |
 | `resources` | Required: `requests` and `limits.memory`. |

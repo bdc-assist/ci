@@ -1,0 +1,7 @@
+# What a deploy-repo values file sets: one field per process, nothing repeated.
+processes:
+  server:
+    ingress: {host: server-dev.apps.renci.org}
+    resources: {limits: {memory: 1Gi}}
+  agent:
+    ingress: {host: agent-dev.apps.renci.org}

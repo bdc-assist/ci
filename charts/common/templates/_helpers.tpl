@@ -72,7 +72,7 @@ capabilities:
 {{- end }}
 {{- range $k := keys $env | sortAlpha }}
 - name: {{ $k }}
-  value: {{ index $env $k | toString | quote }}
+  value: {{ tpl (index $env $k | toString) $root | quote }}  {{- /* tpl: a default may use {{ .Release.Name }} */}}
 {{- end }}
 {{- range $root.Values.secretEnv }}
 - name: {{ required "secretEnv[].name is required" .name }}

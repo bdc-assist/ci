@@ -11,10 +11,15 @@ fail=0
 for f in "$chart"/cases/*.yaml; do
   case=$(basename "$f" .yaml)
   err=$(mktemp)
-  if out=$(helm template t "$chart" -f "$f" 2>"$err"); then
+  extra=(); [ -f "${f%.yaml}.override" ] && extra=(-f "${f%.yaml}.override")  # an environment's values on top
+  if out=$(helm template t "$chart" -f "$f" "${extra[@]}" 2>"$err"); then
     if [[ $case == fail-* ]]; then echo "FAIL $case: rendered, expected a refusal"; fail=1; continue; fi
     if errs=$(docker run --rm -i "$KUBECONFORM" -strict -summary -kubernetes-version "$K8S_VERSION" - <<<"$out" 2>&1); then
-      echo "ok   $case ($(grep -c '^kind:' <<<"$out") objects)"
+      bad=0
+      while IFS= read -r expr; do  # each "# assert: <yq expression>" must evaluate to true
+        [ "$(yq ea "$expr" - <<<"$out" | grep -v '^---$' | sort -u)" = true ] || { echo "FAIL $case: assert $expr"; bad=1; fail=1; }
+      done < <(sed -n 's/^# assert: //p' "$f")
+      [ $bad = 0 ] && echo "ok   $case ($(grep -c '^kind:' <<<"$out") objects, $(grep -c '^# assert: ' "$f") asserts)"
     else echo "FAIL $case: kubeconform"; echo "$errs"; fail=1; fi
   else
     if [[ $case == ok-* ]]; then echo "FAIL $case: did not render"; cat "$err"; fail=1
@@ -30,7 +35,7 @@ done
 # templates/chart/ (what repos copy) must render too, against the local common chart.
 tmp=$(mktemp -d); cp -r templates/chart "$tmp/app"
 sed -i -e 's|<repo>|example-app|g' -e 's|<one line: what the app is>|template check|' \
-  -e "s|oci://ghcr.io/bdc-assist/charts|file://$PWD/charts/common|" -e 's|version: 1.3.0 .*|version: 0.0.0|' "$tmp/app/Chart.yaml"
+  -e "s|oci://ghcr.io/bdc-assist/charts|file://$PWD/charts/common|" -e 's|version: [0-9.]* *# a bdc-assist/ci tag.*|version: 0.0.0|' "$tmp/app/Chart.yaml"
 sed -i 's|<repo>|example-app|' "$tmp/app/values.yaml"
 if helm dependency update "$tmp/app" >/dev/null && out=$(helm template ci "$tmp/app" -f "$tmp/app/ci-values.yaml") \
    && docker run --rm -i "$KUBECONFORM" -strict -kubernetes-version "$K8S_VERSION" - <<<"$out" >/dev/null; then

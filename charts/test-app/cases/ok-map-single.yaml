@@ -1,0 +1,4 @@
+# assert: [select(.kind == "Deployment") | .metadata.name] | join(",") == "t"
+image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+processes:
+  web: {port: 8080, health: /healthz, resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 128Mi}}}

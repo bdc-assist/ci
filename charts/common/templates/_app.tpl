@@ -8,10 +8,23 @@ Values contract: charts/common/README.md.
 {{- $root := . -}}
 {{- $v := .Values -}}
 {{- $name := include "common.name" . -}}
-{{- if eq (len ($v.processes | default list)) 0 | and (not $v.job) -}}
+{{- /* processes: a list, or a map keyed by process name. A map lets an environment's values override
+  one field of one process (Helm merges maps but replaces lists). A one-entry map is named after the
+  release, like an unnamed list entry. */ -}}
+{{- $procs := $v.processes | default list -}}
+{{- if kindIs "map" $procs -}}
+{{- $list := list -}}
+{{- range $k := keys $procs | sortAlpha -}}
+{{- $p := deepCopy (index $procs $k | default dict) -}}
+{{- $_ := set $p "name" (ternary $k "" (gt (len $procs) 1)) -}}
+{{- $list = append $list $p -}}
+{{- end -}}
+{{- $procs = $list -}}
+{{- end -}}
+{{- if eq (len $procs) 0 | and (not $v.job) -}}
 {{- fail "set processes (a service or web app) or job (a run-to-completion job)" -}}
 {{- end -}}
-{{- if and $v.processes $v.job -}}
+{{- if and $procs $v.job -}}
 {{- fail "set processes or job, not both" -}}
 {{- end -}}
 {{- range $path, $_ := $v.configFiles -}}
@@ -20,7 +33,7 @@ Values contract: charts/common/README.md.
 {{- end -}}
 {{- end -}}
 {{- if $v.persistence.enabled -}}
-{{- if or (gt (len ($v.processes | default list)) 1) (gt (int (dig "replicas" 1 (first ($v.processes | default (list dict))))) 1) -}}
+{{- if or (gt (len $procs) 1) (gt (int (dig "replicas" 1 (first ($procs | default (list dict))))) 1) -}}
 {{- fail "persistence uses one ReadWriteOnce volume: only one process with one replica can mount it" -}}
 {{- end -}}
 {{- end -}}
@@ -60,7 +73,7 @@ spec:
       storage: {{ $v.persistence.size }}
 {{- end }}
 
-{{- range $p := $v.processes }}
+{{- range $p := $procs }}
 {{- $pname := include "common.procName" (list $root $p) }}
 {{- $component := $p.name | default "app" }}
 {{- $port := required (printf "processes[%s].port is required" $component) $p.port | int }}
@@ -193,7 +206,7 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/instance: {{ $root.Release.Name }}
-        {{- range $p := $v.processes }}{{ if dig "ingress" "host" "" $p }}
+        {{- range $p := $procs }}{{ if dig "ingress" "host" "" $p }}
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ $v.networkPolicy.ingressControllerNamespace }}
