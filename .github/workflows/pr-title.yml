@@ -5,8 +5,9 @@ name: pr-title
 on:
   workflow_call:
 
-permissions:
-  contents: read
+# Reads only the PR title from the event payload: no repository access. A caller grants exactly
+# pull-requests: read; a workflow-level contents: read here would be refused (startup_failure).
+permissions: {}
 
 jobs:
   check:
