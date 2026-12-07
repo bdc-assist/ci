@@ -217,15 +217,15 @@ permissions:
 jobs:
   pr-title:
     if: github.event_name == 'pull_request'
-    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.2.0
+    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.2.1
     permissions:
       pull-requests: read
   test:
     if: github.event.action != 'edited'  # a title or description edit doesn't rerun the build
-    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.2.0
+    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.2.1
   image:
     needs: test
-    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.2.0
+    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.2.1
     permissions:
       contents: read
       packages: write
@@ -236,7 +236,7 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: image
-    uses: bdc-assist/ci/.github/workflows/release.yml@v1.2.0
+    uses: bdc-assist/ci/.github/workflows/release.yml@v1.2.1
     permissions:
       contents: write
       packages: write

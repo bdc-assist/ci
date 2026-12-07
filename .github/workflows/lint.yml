@@ -28,3 +28,11 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/release-version.sh  # yq is preinstalled on ubuntu-latest
+
+  # Calls pr-title.yml with exactly the grant templates/ci.yml gives it, so a permission the caller
+  # doesn't grant fails here instead of in every repo (actionlint can't check across repos).
+  pr-title:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/pr-title.yml
+    permissions:
+      pull-requests: read
