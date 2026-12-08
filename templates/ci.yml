@@ -11,18 +11,18 @@ permissions:
 jobs:
   pr-title:
     if: github.event_name == 'pull_request'
-    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.4.0
+    uses: bdc-assist/ci/.github/workflows/pr-title.yml@v1.5.0
     permissions:
       pull-requests: read
   chart:  # repos with a chart/ (see templates/chart/)
     if: github.event.action != 'edited'
-    uses: bdc-assist/ci/.github/workflows/chart-check.yml@v1.4.0
+    uses: bdc-assist/ci/.github/workflows/chart-check.yml@v1.5.0
   test:
     if: github.event.action != 'edited'  # a title or description edit doesn't rerun the build
-    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.4.0
+    uses: bdc-assist/ci/.github/workflows/test-python.yml@v1.5.0
   image:
     needs: test
-    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.4.0
+    uses: bdc-assist/ci/.github/workflows/build-image.yml@v1.5.0
     permissions:
       contents: read
       packages: write
@@ -33,7 +33,7 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: image
-    uses: bdc-assist/ci/.github/workflows/release.yml@v1.4.0
+    uses: bdc-assist/ci/.github/workflows/release.yml@v1.5.0
     permissions:
       contents: write
       packages: write

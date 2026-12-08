@@ -63,9 +63,9 @@ capabilities:
   drop: [ALL]
 {{- end -}}
 
-{{/* env (map) + secretEnv (list) + extra (map), plus the given fixed entries. */}}
+{{/* env (map) + secretEnv (list), each release-wide plus the process's (or job's) own, plus the fixed entries. */}}
 {{- define "common.env" -}}
-{{- $root := index . 0 -}}{{- $extra := index . 1 -}}{{- $fixed := index . 2 -}}
+{{- $root := index . 0 -}}{{- $extra := index . 1 -}}{{- $fixed := index . 2 -}}{{- $ownSecrets := index . 3 -}}
 {{- $env := merge (deepCopy ($extra | default dict)) ($root.Values.env | default dict) -}}
 {{- range $fixed }}
 - {{ toYaml . | nindent 2 | trim }}
@@ -74,7 +74,7 @@ capabilities:
 - name: {{ $k }}
   value: {{ tpl (index $env $k | toString) $root | quote }}  {{- /* tpl: a default may use {{ .Release.Name }} */}}
 {{- end }}
-{{- range $root.Values.secretEnv }}
+{{- range concat ($root.Values.secretEnv | default list) ($ownSecrets | default list) }}
 - name: {{ required "secretEnv[].name is required" .name }}
   valueFrom:
     secretKeyRef:
