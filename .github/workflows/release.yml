@@ -94,7 +94,8 @@ jobs:
           cosign verify "$IMAGE@$digest" --certificate-oidc-issuer "$ISSUER" \
             --certificate-identity-regexp "$SIGNER" > /dev/null
 
-          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:$minor" "$IMAGE@$digest"
+          # --prefer-index=false copies the manifest as is; the default wraps it in a new index (new digest)
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:$VERSION" -t "$IMAGE:$minor" "$IMAGE@$digest"
           for t in "$VERSION" "$minor"; do
             [ "$(digest_of "$IMAGE:$t")" = "$digest" ] \
               || { echo "::error::$IMAGE:$t does not point at $digest"; exit 1; }
